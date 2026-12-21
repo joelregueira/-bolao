@@ -209,7 +209,7 @@ footer{font-size:12px;color:var(--muted);border-top:1px solid var(--line);paddin
             <h3>Seu nome</h3>
             <div class="field"><label for="nome">Nome completo</label><input id="nome" autocomplete="name" maxlength="80" placeholder="Nome e sobrenome"></div>
             <div class="field"><label for="cpf">CPF</label><input id="cpf" inputmode="numeric" autocomplete="off" maxlength="14" placeholder="000.000.000-00"></div>
-            <p class="note">Seu CPF fica visível só para o organizador. Na lista pública aparece apenas o nome.</p>
+            <p class="note">Seu CPF fica visível só para o organizador. Na lista pública aparece só o primeiro nome e as iniciais dos sobrenomes.</p>
             <p class="note">Uma cota por pessoa · <b class="num" id="total" style="color:var(--ink)">—</b></p>
           </div>
         </li>
@@ -352,7 +352,15 @@ const livres = () => Math.max(0, limite() - reservadas());
 const confirmados = () => S.parts.filter(p => p.status === "confirmado");
 const cotasConf = () => confirmados().reduce((a, p) => a + p.cotas, 0);
 const cotasAtuais = () => 1;
-const soDigitos = s => String(s || "").replace(/\D/g, "");
+/* lista pública: primeiro nome + iniciais dos sobrenomes (pula de/da/do/das/dos/e) */
+function nomeCurto(n) {
+  const w = String(n || "").trim().split(/\s+/);
+  if (w.slice(1).some(x => /^[A-Za-zÀ-ÿ]\.$/.test(x))) return w.join(" ");
+  const ini = w.slice(1).filter(x => !["de","da","do","das","dos","e"].includes(x.toLowerCase())).map(x => x[0].toUpperCase() + ".");
+  return [w[0], ...ini].join(" ");
+}
+const nomeAdmin = p => S.comps.get(p.id)?.nome_completo || p.nome;
+const soDigitos = s =>String(s || "").replace(/\D/g, "");
 const fmtCpf = d => d ? d.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4") : "";
 function cpfValido(d) {
   if (!/^\d{11}$/.test(d) || /^(\d)\1{10}$/.test(d)) return false;
@@ -414,7 +422,7 @@ function renderMeus() {
   if (!meus.length) { box.hidden = true; return; }
   box.hidden = false;
   box.innerHTML = '<b>Seus envios neste aparelho</b>' + meus.map(p =>
-    `<div class="mine-row"><span>${esc(p.nome)} · ${esc(fmtHora(p.criado_em))}</span>${pill(p.status)}</div>` +
+    `<div class="mine-row"><span>${esc(nomeCurto(p.nome))} ·${esc(fmtHora(p.criado_em))}</span>${pill(p.status)}</div>` +
     "").join("");
 }
 
@@ -437,7 +445,7 @@ function renderLista() {
   if (!S.parts.length) { body.innerHTML = '<tr><td colspan="2" class="empty-state">Ninguém entrou ainda. Seja o primeiro.</td></tr>'; $("#lResumo").textContent = ""; return; }
   const ordem = {confirmado:0, pendente:1, recusado:2};
   const lst = [...S.parts].sort((a,b) => ordem[a.status] - ordem[b.status] || a.nome.localeCompare(b.nome, "pt-BR"));
-  body.innerHTML = lst.map(p => `<tr><td>${esc(p.nome)}</td><td>${pill(p.status)}</td></tr>`).join("");
+  body.innerHTML = lst.map(p => `<tr><td>${esc(nomeCurto(p.nome))}</td><td>${pill(p.status)}</td></tr>`).join("");
   $("#lResumo").textContent = `${S.parts.length} envio${S.parts.length === 1 ? "" : "s"} · ${confirmados().length} confirmado${confirmados().length === 1 ? "" : "s"}`;
 }
 
@@ -462,7 +470,7 @@ function renderAdmin() {
   const lst = [...S.parts].sort((a,b) => ordem[a.status] - ordem[b.status] || a.criado_em.localeCompare(b.criado_em));
   body.innerHTML = lst.map(p => {
     const temArq = S.comps.has(p.id);
-    return `<tr><td>${esc(p.nome)}</td><td class="num">${esc(fmtCpf(S.comps.get(p.id)?.cpf || "")) || '<span class="note">—</span>'}</td><td class="num">${esc(fmtHora(p.criado_em))}</td>
+    return `<tr><td>${esc(nomeAdmin(p))}</td><td class="num">${esc(fmtCpf(S.comps.get(p.id)?.cpf || "")) || '<span class="note">—</span>'}</td><td class="num">${esc(fmtHora(p.criado_em))}</td>
       <td>${temArq ? `<button class="btn ghost sm" type="button" data-ver="${p.id}">Ver</button>` : '<span class="note">Sem arquivo</span>'}</td>
       <td>${pill(p.status)}</td>
       <td><div class="actions" data-acoes="${p.id}">${p.status !== "confirmado" ? `<button class="btn green sm" type="button" data-ok="${p.id}">Confirmar PIX</button>` : `<button class="btn ghost sm" type="button" data-desfazer="${p.id}">Desfazer</button>`}<button class="btn danger sm" type="button" data-del="${p.id}">Excluir</button></div></td></tr>`;
@@ -484,7 +492,7 @@ async function carregarParts() {
 }
 async function carregarComps() {
   if (!S.admin) { S.comps = new Map(); return; }
-  const { data } = await sb.from("comprovantes").select("participante_id,caminho,tipo,cpf");
+  const { data } = await sb.from("comprovantes").select("participante_id,caminho,tipo,cpf,nome_completo");
   S.comps = new Map((data || []).map(r => [r.participante_id, r]));
 }
 async function recarregar() {
@@ -622,7 +630,7 @@ $("#pagamentos").addEventListener("click", async e => {
     const { data, error } = await sb.storage.from("comprovantes").createSignedUrl(comp.caminho, 600);
     pv.hidden = false;
     if (error) { pv.innerHTML = '<p class="msg err">Não foi possível abrir o comprovante.</p>'; return; }
-    pv.innerHTML = `<div class="card-head"><h3>Comprovante · ${esc(p?.nome)} · ${esc(brl(S.cfg.valor_cota))}</h3><button class="btn ghost sm" type="button" id="fecharPv">Fechar</button></div>` +
+    pv.innerHTML = `<div class="card-head"><h3>Comprovante · ${esc(p ? nomeAdmin(p) : "")} ·${esc(brl(S.cfg.valor_cota))}</h3><button class="btn ghost sm" type="button" id="fecharPv">Fechar</button></div>` +
       (comp.tipo === "application/pdf" ? `<a class="btn ghost" href="${esc(data.signedUrl)}" target="_blank" rel="noopener">Abrir PDF</a>` : `<img alt="Comprovante" src="${esc(data.signedUrl)}">`);
     $("#fecharPv").onclick = () => { pv.hidden = true; pv.innerHTML = ""; };
     pv.scrollIntoView({behavior:"smooth", block:"nearest"});
