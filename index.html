@@ -91,6 +91,7 @@ header.top{display:flex;align-items:center;gap:12px;min-height:60px;border-botto
 .kv{display:flex;flex-direction:column;gap:8px;min-width:0}
 .kv code{display:block;font-family:ui-monospace,Consolas,monospace;font-size:13px;word-break:break-all;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
 .kv label{font-size:12px;color:var(--muted)}
+.kv code.pixcode{font-size:11px;user-select:all;-webkit-user-select:all}
 
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px;padding:0 16px;border-radius:8px;border:1px solid var(--ink);background:var(--ink);color:var(--bg);cursor:pointer;font-weight:500;white-space:nowrap;text-decoration:none}
 .btn:hover{opacity:.88}
@@ -327,14 +328,19 @@ const norm = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").repla
 function brCode({chave, nome, cidade, valor}) {
   const p = tlv("00","01") + tlv("26", tlv("00","br.gov.bcb.pix") + tlv("01", chave)) + tlv("52","0000") + tlv("53","986")
     + (valor > 0 ? tlv("54", valor.toFixed(2)) : "") + tlv("58","BR") + tlv("59", norm(nome).slice(0,25) || "BOLAO")
-    + tlv("60", norm(cidade).slice(0,15) || "SAO PAULO") + tlv("62", tlv("05","BOLAO")) + "6304";
+    + tlv("60", norm(cidade).slice(0,15) || "SAO PAULO") + tlv("62", tlv("05","***")) + "6304";
   return p + crc16(p);
 }
 async function copiar(texto, btn) {
   const orig = btn.textContent;
   try { await navigator.clipboard.writeText(texto); btn.textContent = "Copiado"; }
-  catch { const t = document.createElement("textarea"); t.value = texto; document.body.appendChild(t); t.select(); try { document.execCommand("copy"); btn.textContent = "Copiado"; } catch { btn.textContent = "Não foi possível copiar"; } t.remove(); }
-  setTimeout(() => btn.textContent = orig, 1800);
+  catch {
+    const t = document.createElement("textarea"); t.value = texto; t.setAttribute("readonly", ""); t.style.position = "fixed"; t.style.opacity = "0";
+    document.body.appendChild(t); t.focus(); t.select(); t.setSelectionRange(0, texto.length);
+    let ok = false; try { ok = document.execCommand("copy"); } catch {}
+    t.remove(); btn.textContent = ok ? "Copiado" : "Copie o código abaixo";
+  }
+  setTimeout(() => btn.textContent = orig, 2500);
 }
 
 /* ---------- contas ---------- */
@@ -384,6 +390,7 @@ function renderPix() {
   box.innerHTML = `<div class="pix"><div class="qr">${qr}</div><div class="kv">
     <div><label>Chave PIX${c.favorecido ? " · " + esc(c.favorecido) : ""}</label><code>${esc(c.chave_pix)}</code></div>
     <div class="row"><button class="btn ghost sm" type="button" data-copy="chave">Copiar chave</button><button class="btn ghost sm" type="button" data-copy="codigo">Copiar PIX copia e cola</button></div>
+    <div><label>PIX copia e cola (toque e segure para copiar)</label><code class="pixcode">${esc(codigo)}</code></div>
     <p class="note">${valor > 0 ? "O QR e o copia e cola já levam o valor de " + esc(brl(valor)) + "." : "Digite o valor no app do banco."}</p></div></div>`;
   box.querySelector('[data-copy="chave"]').onclick = e => copiar(c.chave_pix, e.currentTarget);
   box.querySelector('[data-copy="codigo"]').onclick = e => copiar(codigo, e.currentTarget);
