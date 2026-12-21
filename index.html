@@ -236,8 +236,8 @@ footer{font-size:12px;color:var(--muted);border-top:1px solid var(--line);paddin
   <section style="display:flex;flex-direction:column;gap:12px">
     <div class="card-head"><h2>Participantes</h2><span class="note" id="lResumo"></span></div>
     <div class="tbl-wrap"><table>
-      <thead><tr><th>Participante</th><th class="r">Parte do prêmio</th><th>Pagamento</th></tr></thead>
-      <tbody id="lista"><tr><td colspan="3" class="empty-state">Carregando…</td></tr></tbody>
+      <thead><tr><th>Participante</th><th>Status do PIX</th></tr></thead>
+      <tbody id="lista"><tr><td colspan="2" class="empty-state">Carregando…</td></tr></tbody>
     </table></div>
   </section>
 
@@ -347,7 +347,7 @@ const cotasAtuais = () => 1;
 const chaveNome = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
 const nums = arr => [...new Set((arr || []).map(Number).filter(n => Number.isInteger(n) && n > 0))].sort((a,b) => a-b);
 const dias = iso => { if (!iso) return null; const [y,m,d] = String(iso).split("-").map(Number); const h = new Date(); h.setHours(0,0,0,0); return Math.round((new Date(y, m-1, d) - h) / 864e5); };
-const pill = st => st === "confirmado" ? '<span class="pill ok">Confirmado</span>' : st === "recusado" ? '<span class="pill no">Recusado</span>' : '<span class="pill wait">Em análise</span>';
+const pill = st => st === "confirmado" ? '<span class="pill ok">Confirmado</span>' : '<span class="pill wait">Aguardando confirmação</span>';
 
 /* ---------- render ---------- */
 function renderHero() {
@@ -396,7 +396,7 @@ function renderMeus() {
   box.hidden = false;
   box.innerHTML = '<b>Seus envios neste aparelho</b>' + meus.map(p =>
     `<div class="mine-row"><span>${esc(p.nome)} · ${esc(fmtHora(p.criado_em))}</span>${pill(p.status)}</div>` +
-    (p.status === "recusado" && p.motivo ? `<p class="note">Motivo: ${esc(p.motivo)}</p>` : "")).join("");
+    "").join("");
 }
 
 function renderResultado() {
@@ -415,10 +415,10 @@ function renderResultado() {
 function renderLista() {
   const body = $("#lista");
   if (!S.carregou) return;
-  if (!S.parts.length) { body.innerHTML = '<tr><td colspan="3" class="empty-state">Ninguém entrou ainda. Seja o primeiro.</td></tr>'; $("#lResumo").textContent = ""; return; }
-  const ordem = {confirmado:0, pendente:1, recusado:2}, tot = cotasConf();
+  if (!S.parts.length) { body.innerHTML = '<tr><td colspan="2" class="empty-state">Ninguém entrou ainda. Seja o primeiro.</td></tr>'; $("#lResumo").textContent = ""; return; }
+  const ordem = {confirmado:0, pendente:1, recusado:2};
   const lst = [...S.parts].sort((a,b) => ordem[a.status] - ordem[b.status] || a.nome.localeCompare(b.nome, "pt-BR"));
-  body.innerHTML = lst.map(p => `<tr><td>${esc(p.nome)}</td><td class="r num">${p.status === "confirmado" && tot ? pct(p.cotas / tot) : "—"}</td><td>${pill(p.status)}</td></tr>`).join("");
+  body.innerHTML = lst.map(p => `<tr><td>${esc(p.nome)}</td><td>${pill(p.status)}</td></tr>`).join("");
   $("#lResumo").textContent = `${S.parts.length} envio${S.parts.length === 1 ? "" : "s"} · ${confirmados().length} confirmado${confirmados().length === 1 ? "" : "s"}`;
 }
 
@@ -446,7 +446,7 @@ function renderAdmin() {
     return `<tr><td>${esc(p.nome)}</td><td class="num">${esc(fmtHora(p.criado_em))}</td>
       <td>${temArq ? `<button class="btn ghost sm" type="button" data-ver="${p.id}">Ver</button>` : '<span class="note">Sem arquivo</span>'}</td>
       <td>${pill(p.status)}</td>
-      <td><div class="actions" data-acoes="${p.id}">${p.status !== "confirmado" ? `<button class="btn green sm" type="button" data-ok="${p.id}">Confirmar</button>` : ""}${p.status !== "recusado" ? `<button class="btn ghost sm" type="button" data-no="${p.id}">Recusar</button>` : ""}<button class="btn danger sm" type="button" data-del="${p.id}">Excluir</button></div></td></tr>`;
+      <td><div class="actions" data-acoes="${p.id}">${p.status !== "confirmado" ? `<button class="btn green sm" type="button" data-ok="${p.id}">Confirmar PIX</button>` : `<button class="btn ghost sm" type="button" data-desfazer="${p.id}">Desfazer</button>`}<button class="btn danger sm" type="button" data-del="${p.id}">Excluir</button></div></td></tr>`;
   }).join("");
 }
 
@@ -515,7 +515,7 @@ $("#enviar").onclick = async () => {
     if (c2.error) throw c2.error;
     ls.set("bolao_meus", [...ls.get("bolao_meus", []), id]); ls.set("bolao_nome", nome);
     $("#arquivo").value = "";
-    m.className = "msg ok"; m.textContent = "Recebido! Seu pagamento está em análise. Acompanhe o status aqui.";
+    m.className = "msg ok"; m.textContent = "Recebido! Seu nome já está na lista como \"Aguardando confirmação\". Muda para \"Confirmado\" quando o organizador conferir o PIX.";
     await recarregar();
   } catch (e) {
     const t = String(e?.message || "");
@@ -605,18 +605,12 @@ $("#pagamentos").addEventListener("click", async e => {
     pv.scrollIntoView({behavior:"smooth", block:"nearest"});
     return;
   }
-  if (d.ok || d.salvarNo) {
-    const id = d.ok || d.salvarNo;
-    const patch = d.ok ? { status:"confirmado", motivo:null } : { status:"recusado", motivo:(document.getElementById("motivo-" + id)?.value || "").trim().slice(0, 140) || null };
+  if (d.ok || d.desfazer) {
+    const id = d.ok || d.desfazer;
     t.disabled = true;
-    const { error } = await sb.from("participantes").update(patch).eq("id", id);
-    if (error) { t.disabled = false; aviso(String(error.message).includes("Só restam") ? "Confirmar este envio passaria do limite de cotas." : "Não foi possível salvar. Tente de novo."); return; }
+    const { error } = await sb.from("participantes").update({ status: d.ok ? "confirmado" : "pendente", motivo: null }).eq("id", id);
+    if (error) { t.disabled = false; aviso("Não foi possível salvar. Tente de novo."); return; }
     await recarregar(); return;
-  }
-  if (d.no) {
-    const box = document.querySelector(`[data-acoes="${d.no}"]`);
-    box.innerHTML = `<input class="inline-input" id="motivo-${d.no}" placeholder="Motivo (opcional)" style="width:170px;padding:6px 8px;font-size:14px"><button class="btn sm" type="button" data-salvar-no="${d.no}">Recusar</button>`;
-    document.getElementById("motivo-" + d.no).focus(); return;
   }
   if (d.del) {
     if (t.dataset.armado !== "1") { t.dataset.armado = "1"; t.textContent = "Excluir de vez?"; setTimeout(() => { t.dataset.armado = ""; t.textContent = "Excluir"; }, 3000); return; }
@@ -634,7 +628,7 @@ async function iniciar() {
   renderTudo();
   if (!sb) {
     aviso(configurado ? "Não foi possível carregar o Supabase. Verifique sua conexão." : "Site ainda não conectado: cole a Project URL e a chave anon do Supabase no início do index.html.");
-    $("#lista").innerHTML = '<tr><td colspan="3" class="empty-state">Dados indisponíveis.</td></tr>';
+    $("#lista").innerHTML = '<tr><td colspan="2" class="empty-state">Dados indisponíveis.</td></tr>';
     return;
   }
   await checarAdmin();
