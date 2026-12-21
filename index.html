@@ -207,7 +207,9 @@ footer{font-size:12px;color:var(--muted);border-top:1px solid var(--line);paddin
           <span class="step-n">1</span>
           <div class="step-body">
             <h3>Seu nome</h3>
-            <div class="field"><label for="nome">Nome completo</label><input id="nome" autocomplete="name" maxlength="80" placeholder="Como aparece para o organizador"></div>
+            <div class="field"><label for="nome">Nome completo</label><input id="nome" autocomplete="name" maxlength="80" placeholder="Nome e sobrenome"></div>
+            <div class="field"><label for="cpf">CPF</label><input id="cpf" inputmode="numeric" autocomplete="off" maxlength="14" placeholder="000.000.000-00"></div>
+            <p class="note">Seu CPF fica visível só para o organizador. Na lista pública aparece apenas o nome.</p>
             <p class="note">Uma cota por pessoa · <b class="num" id="total" style="color:var(--ink)">—</b></p>
           </div>
         </li>
@@ -257,7 +259,7 @@ footer{font-size:12px;color:var(--muted);border-top:1px solid var(--line);paddin
   <section class="admin" id="admin" hidden>
     <div class="card-head"><h2>Área do organizador</h2><button class="btn ghost sm" id="sair" type="button">Sair</button></div>
     <div class="tbl-wrap"><table>
-      <thead><tr><th>Participante</th><th>Enviado em</th><th>Comprovante</th><th>Status</th><th>Ações</th></tr></thead>
+      <thead><tr><th>Participante</th><th>CPF</th><th>Enviado em</th><th>Comprovante</th><th>Status</th><th>Ações</th></tr></thead>
       <tbody id="pagamentos"></tbody>
     </table></div>
     <div class="preview" id="preview" hidden></div>
@@ -350,6 +352,16 @@ const livres = () => Math.max(0, limite() - reservadas());
 const confirmados = () => S.parts.filter(p => p.status === "confirmado");
 const cotasConf = () => confirmados().reduce((a, p) => a + p.cotas, 0);
 const cotasAtuais = () => 1;
+const soDigitos = s => String(s || "").replace(/\D/g, "");
+const fmtCpf = d => d ? d.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4") : "";
+function cpfValido(d) {
+  if (!/^\d{11}$/.test(d) || /^(\d)\1{10}$/.test(d)) return false;
+  for (const t of [9, 10]) {
+    let s = 0; for (let i = 0; i < t; i++) s += Number(d[i]) * (t + 1 - i);
+    if ((s * 10) % 11 % 10 !== Number(d[t])) return false;
+  }
+  return true;
+}
 const chaveNome = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
 const nums = arr => [...new Set((arr || []).map(Number).filter(n => Number.isInteger(n) && n > 0))].sort((a,b) => a-b);
 const dias = iso => { if (!iso) return null; const [y,m,d] = String(iso).split("-").map(Number); const h = new Date(); h.setHours(0,0,0,0); return Math.round((new Date(y, m-1, d) - h) / 864e5); };
@@ -445,12 +457,12 @@ function renderAdmin() {
   $("#volanteAdm").innerHTML = v;
 
   const body = $("#pagamentos");
-  if (!S.parts.length) { body.innerHTML = '<tr><td colspan="5" class="empty-state">Nenhum envio ainda.</td></tr>'; return; }
+  if (!S.parts.length) { body.innerHTML = '<tr><td colspan="6" class="empty-state">Nenhum envio ainda.</td></tr>'; return; }
   const ordem = {pendente:0, recusado:1, confirmado:2};
   const lst = [...S.parts].sort((a,b) => ordem[a.status] - ordem[b.status] || a.criado_em.localeCompare(b.criado_em));
   body.innerHTML = lst.map(p => {
     const temArq = S.comps.has(p.id);
-    return `<tr><td>${esc(p.nome)}</td><td class="num">${esc(fmtHora(p.criado_em))}</td>
+    return `<tr><td>${esc(p.nome)}</td><td class="num">${esc(fmtCpf(S.comps.get(p.id)?.cpf || "")) || '<span class="note">—</span>'}</td><td class="num">${esc(fmtHora(p.criado_em))}</td>
       <td>${temArq ? `<button class="btn ghost sm" type="button" data-ver="${p.id}">Ver</button>` : '<span class="note">Sem arquivo</span>'}</td>
       <td>${pill(p.status)}</td>
       <td><div class="actions" data-acoes="${p.id}">${p.status !== "confirmado" ? `<button class="btn green sm" type="button" data-ok="${p.id}">Confirmar PIX</button>` : `<button class="btn ghost sm" type="button" data-desfazer="${p.id}">Desfazer</button>`}<button class="btn danger sm" type="button" data-del="${p.id}">Excluir</button></div></td></tr>`;
@@ -472,7 +484,7 @@ async function carregarParts() {
 }
 async function carregarComps() {
   if (!S.admin) { S.comps = new Map(); return; }
-  const { data } = await sb.from("comprovantes").select("participante_id,caminho,tipo");
+  const { data } = await sb.from("comprovantes").select("participante_id,caminho,tipo,cpf");
   S.comps = new Map((data || []).map(r => [r.participante_id, r]));
 }
 async function recarregar() {
@@ -493,6 +505,10 @@ async function checarAdmin() {
 
 /* ---------- participante ---------- */
 $("#nome").value = ls.get("bolao_nome", "");
+$("#cpf").addEventListener("input", e => {
+  const d = soDigitos(e.target.value).slice(0, 11);
+  e.target.value = d.replace(/^(\d{3})(\d)/, "$1.$2").replace(/^(\d{3})\.(\d{3})(\d)/, "$1.$2.$3").replace(/\.(\d{3})(\d{1,2})$/, ".$1-$2");
+});
 
 const TIPOS = { png:"image/png", jpg:"image/jpeg", jpeg:"image/jpeg", webp:"image/webp", pdf:"application/pdf" };
 $("#enviar").onclick = async () => {
@@ -500,9 +516,10 @@ $("#enviar").onclick = async () => {
   m.className = "msg"; m.textContent = "";
   if (!sb) return err("O site ainda não foi conectado ao banco de dados.");
   const nome = $("#nome").value.trim().replace(/\s+/g, " ");
-  if (nome.length < 2) { $("#nome").focus(); return err("Digite seu nome."); }
+  if (nome.split(" ").length < 2 || nome.length < 5) { $("#nome").focus(); return err("Digite seu nome completo (nome e sobrenome)."); }
+  const cpf = soDigitos($("#cpf").value);
+  if (!cpfValido(cpf)) { $("#cpf").focus(); return err("CPF inválido. Confira os números."); }
   if (livres() < 1) return err("As vagas esgotaram. Fale com o organizador.");
-  if (S.parts.some(p => p.status !== "recusado" && chaveNome(p.nome) === chaveNome(nome))) return err("Já existe uma cota com esse nome. Cada pessoa pode ter só uma. Se for outra pessoa com o mesmo nome, inclua o sobrenome completo.");
   const f = $("#arquivo").files[0];
   if (!f) return err("Escolha o arquivo do comprovante.");
   const ext = (f.name.split(".").pop() || "").toLowerCase();
@@ -512,21 +529,20 @@ $("#enviar").onclick = async () => {
 
   const btn = $("#enviar"); btn.disabled = true; m.textContent = "Enviando…";
   try {
-    const id = uuid(), cotas = cotasAtuais();
+    const id = uuid();
     const caminho = `${id}/${Date.now()}.${Object.keys(TIPOS).find(k => TIPOS[k] === tipo)}`;
     const up = await sb.storage.from("comprovantes").upload(caminho, f, { contentType: tipo, upsert: false });
     if (up.error) throw up.error;
-    const ins = await sb.from("participantes").insert({ id, nome, cotas });
-    if (ins.error) throw ins.error;
-    const c2 = await sb.from("comprovantes").insert({ participante_id: id, caminho, tipo });
-    if (c2.error) throw c2.error;
+    const r = await sb.rpc("entrar_bolao", { p_id: id, p_nome: nome, p_cpf: cpf, p_caminho: caminho, p_tipo: tipo });
+    if (r.error) throw r.error;
     ls.set("bolao_meus", [...ls.get("bolao_meus", []), id]); ls.set("bolao_nome", nome);
-    $("#arquivo").value = "";
+    $("#arquivo").value = ""; $("#cpf").value = "";
     m.className = "msg ok"; m.textContent = "Recebido! Seu nome já está na lista como \"Aguardando confirmação\". Muda para \"Confirmado\" quando o organizador conferir o PIX.";
     await recarregar();
   } catch (e) {
     const t = String(e?.message || "");
-    err(e?.code === "23505" ? "Já existe uma cota com esse nome. Cada pessoa pode ter só uma."
+    err(e?.code === "23505" || t.includes("CPF já inscrito") ? "Este CPF já está inscrito no bolão. Cada pessoa pode ter só uma cota."
+      : t.includes("CPF inválido") ? "CPF inválido. Confira os números."
       : t.includes("Só restam") ? "As vagas esgotaram. Fale com o organizador."
       : "Não foi possível enviar agora. Tente de novo em instantes.");
     recarregarLogo();
